@@ -1,0 +1,695 @@
+/**
+ * Simple HTTP server for PayG SuperChat CRM
+ * Serves static files and provides basic API simulation
+ */
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const PORT = 3000;
+const HOST = '0.0.0.0';
+
+// MIME types
+const mimeTypes = {
+    '.html': 'text/html',
+    '.php': 'text/html',  // Serve PHP files as HTML
+    '.js': 'text/javascript',
+    '.css': 'text/css',
+    '.json': 'application/json',
+    '.png': 'image/png',
+    '.jpg': 'image/jpg',
+    '.gif': 'image/gif',
+    '.svg': 'image/svg+xml',
+    '.ico': 'image/x-icon'
+};
+
+// Mock data storage
+let ticketCounter = 142;
+let customerCounter = 5;
+
+// Mock user database (simulating the users table with related data)
+const mockUsers = {
+    // Employees
+    'admin@payg.in': {
+        id: 1, user_type: 'employee', email: 'admin@payg.in', name: 'System Administrator',
+        phone: '+91-9876543210', password: 'password123',
+        employee: { id: 1, employee_code: 'EMP001', role: 'admin', designation: 'Administrator', 
+            primary_department_id: null, status: 'online' }
+    },
+    'sarah.williams@payg.in': {
+        id: 5, user_type: 'employee', email: 'sarah.williams@payg.in', name: 'Sarah Williams',
+        phone: '+91-9876543214', password: 'password123',
+        employee: { id: 5, employee_code: 'EMP005', role: 'agent', designation: 'Sales Executive',
+            primary_department_id: 1, department_name: 'Sales Department', status: 'online' }
+    },
+    'mike.johnson@payg.in': {
+        id: 6, user_type: 'employee', email: 'mike.johnson@payg.in', name: 'Mike Johnson',
+        phone: '+91-9876543215', password: 'password123',
+        employee: { id: 6, employee_code: 'EMP006', role: 'agent', designation: 'Support Specialist',
+            primary_department_id: 2, department_name: 'Customer Service', status: 'online' }
+    },
+    'raj.sharma@payg.in': {
+        id: 7, user_type: 'employee', email: 'raj.sharma@payg.in', name: 'Raj Sharma',
+        phone: '+91-9876543216', password: 'password123',
+        employee: { id: 7, employee_code: 'EMP007', role: 'agent', designation: 'Technical Support Engineer',
+            primary_department_id: 3, department_name: 'Technical Support', status: 'online' }
+    },
+    'priya.patel@payg.in': {
+        id: 8, user_type: 'employee', email: 'priya.patel@payg.in', name: 'Priya Patel',
+        phone: '+91-9876543217', password: 'password123',
+        employee: { id: 8, employee_code: 'EMP008', role: 'agent', designation: 'Accounts Specialist',
+            primary_department_id: 4, department_name: 'Accounts & Billing', status: 'online' }
+    },
+    
+    // Clients
+    'john.doe@techcorp.com': {
+        id: 11, user_type: 'client', email: 'john.doe@techcorp.com', name: 'John Doe',
+        phone: '+91-9123456780', password: 'password123',
+        client: { id: 1, client_code: 'CLI001', business_name: 'Tech Corp Solutions', 
+            tier: 'premium', status: 'active', total_tickets: 15, open_tickets: 3 }
+    },
+    'jane.smith@digitalsol.com': {
+        id: 12, user_type: 'client', email: 'jane.smith@digitalsol.com', name: 'Jane Smith',
+        phone: '+91-9123456781', password: 'password123',
+        client: { id: 2, client_code: 'CLI002', business_name: 'Digital Solutions Ltd',
+            tier: 'basic', status: 'active', total_tickets: 8, open_tickets: 1 }
+    },
+    'alex.brown@startup.io': {
+        id: 13, user_type: 'client', email: 'alex.brown@startup.io', name: 'Alex Brown',
+        phone: '+91-9123456782', password: 'password123',
+        client: { id: 3, client_code: 'CLI003', business_name: 'Startup.io',
+            tier: 'premium', status: 'active', total_tickets: 5, open_tickets: 2 }
+    },
+    
+    // Department Admins
+    'dept.sales@payg.in': {
+        id: 2, user_type: 'department_admin', email: 'dept.sales@payg.in', name: 'Sales Department Admin',
+        phone: '+91-9876543211', password: 'password123',
+        department: { id: 1, name: 'Sales Department', code: 'SALES', 
+            total_employees: 4, active_tickets: 12, pending_tickets: 5 }
+    },
+    'dept.service@payg.in': {
+        id: 3, user_type: 'department_admin', email: 'dept.service@payg.in', name: 'Service Department Admin',
+        phone: '+91-9876543212', password: 'password123',
+        department: { id: 2, name: 'Customer Service', code: 'SERVICE',
+            total_employees: 4, active_tickets: 18, pending_tickets: 7 }
+    },
+    'dept.tech@payg.in': {
+        id: 4, user_type: 'department_admin', email: 'dept.tech@payg.in', name: 'Technical Department Admin',
+        phone: '+91-9876543213', password: 'password123',
+        department: { id: 3, name: 'Technical Support', code: 'TECH',
+            total_employees: 4, active_tickets: 15, pending_tickets: 6 }
+    },
+    'dept.accounts@payg.in': {
+        id: 5, user_type: 'department_admin', email: 'dept.accounts@payg.in', name: 'Accounts Department Admin',
+        phone: '+91-9876543214', password: 'password123',
+        department: { id: 4, name: 'Accounts & Billing', code: 'ACCOUNTS',
+            total_employees: 3, active_tickets: 8, pending_tickets: 2 }
+    }
+};
+
+// Mock API responses
+const mockApiResponses = {
+    '/api/auth/login-unified': (body) => {
+        const { email, password, user_type } = body;
+        
+        // Find user
+        const user = mockUsers[email];
+        
+        // Validate credentials
+        if (!user) {
+            return { success: false, error: 'Invalid credentials' };
+        }
+        if (user.password !== password) {
+            return { success: false, error: 'Invalid credentials' };
+        }
+        if (user.user_type !== user_type) {
+            return { success: false, error: 'Invalid user type for this account' };
+        }
+        
+        // Return user data based on type
+        const userData = {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            phone: user.phone,
+            user_type: user.user_type
+        };
+        
+        if (user_type === 'employee') {
+            userData.employee = user.employee;
+            userData.permissions = {
+                can_create_tickets: true,
+                can_assign_tickets: user.employee.role === 'admin' || user.employee.role === 'supervisor',
+                can_manage_departments: user.employee.role === 'admin',
+                can_manage_sla: user.employee.role === 'admin',
+                can_view_reports: true
+            };
+        } else if (user_type === 'client') {
+            userData.client = user.client;
+            userData.permissions = {
+                can_create_tickets: true,
+                can_view_own_tickets: true,
+                can_access_kb: true
+            };
+        } else if (user_type === 'department_admin') {
+            userData.department = user.department;
+            userData.permissions = {
+                can_view_department_tickets: true,
+                can_assign_within_department: true,
+                can_manage_department_employees: true,
+                can_view_department_reports: true
+            };
+        }
+        
+        return {
+            success: true,
+            user: userData,
+            message: 'Login successful'
+        };
+    },
+    '/api/auth/login': (body) => ({
+        success: true,
+        agent: {
+            id: 1,
+            email: body.email,
+            name: 'Demo Agent',
+            role: 'admin',
+            team_id: 1,
+            team_name: 'Sales'
+        },
+        message: 'Login successful'
+    }),
+    '/api/auth/me': () => ({
+        agent: {
+            id: 1,
+            email: 'admin@payg.in',
+            name: 'Demo Agent',
+            role: 'admin'
+        }
+    }),
+    '/api/tickets': (body) => {
+        if (body && body.customer) {
+            // Create new ticket
+            ticketCounter++;
+            return {
+                success: true,
+                ticket: {
+                    id: ticketCounter,
+                    ticket_number: `TKT-2025-${String(ticketCounter).padStart(4, '0')}`,
+                    customer_id: customerCounter + 1,
+                    customer_name: body.customer.name,
+                    subject: body.subject,
+                    description: body.description,
+                    status: 'open',
+                    priority: body.priority || 'medium',
+                    channel: body.channel || 'chat',
+                    created_at: new Date().toISOString()
+                },
+                message: 'Ticket created successfully'
+            };
+        }
+        // List tickets
+        return {
+            success: true,
+            tickets: [
+                {
+                    id: 1,
+                    ticket_number: 'TKT-2025-0001',
+                    customer_name: 'John Doe',
+                    subject: 'Payment issue',
+                    status: 'open',
+                    priority: 'critical',
+                    channel: 'phone',
+                    created_at: new Date(Date.now() - 3600000).toISOString()
+                },
+                {
+                    id: 2,
+                    ticket_number: 'TKT-2025-0002',
+                    customer_name: 'Jane Smith',
+                    subject: 'API integration help',
+                    status: 'in_progress',
+                    priority: 'high',
+                    channel: 'chat',
+                    created_at: new Date(Date.now() - 7200000).toISOString()
+                }
+            ],
+            pagination: { page: 1, total: 2, pages: 1 }
+        };
+    },
+    '/api/otp/send': (body) => ({
+        success: true,
+        message: 'OTP sent successfully',
+        otp_id: 'otp_' + Date.now(),
+        expires_in: 300
+    }),
+    '/api/otp/verify': (body) => ({
+        success: body.otp_code === '123456',
+        message: body.otp_code === '123456' ? 'OTP verified successfully' : 'Invalid OTP'
+    }),
+    '/api/routing/analyze': (body) => {
+        const message = body.message.toLowerCase();
+        let suggestedTeam = 'Service';
+        let confidence = 75;
+        let keywords = [];
+
+        if (message.includes('price') || message.includes('buy') || message.includes('purchase')) {
+            suggestedTeam = 'Sales';
+            confidence = 90;
+            keywords = ['price', 'purchase'];
+        } else if (message.includes('payment') || message.includes('refund') || message.includes('invoice')) {
+            suggestedTeam = 'Accounts';
+            confidence = 88;
+            keywords = ['payment', 'refund'];
+        } else if (message.includes('api') || message.includes('technical') || message.includes('integration')) {
+            suggestedTeam = 'Technical';
+            confidence = 92;
+            keywords = ['api', 'technical'];
+        } else {
+            keywords = ['support', 'help'];
+        }
+
+        return {
+            success: true,
+            analysis: {
+                suggested_team: suggestedTeam,
+                confidence: confidence,
+                keywords: keywords
+            }
+        };
+    },
+    '/api/customers/search': (body) => ({
+        success: true,
+        customers: [
+            {
+                id: 1,
+                name: 'John Smith',
+                email: 'john@example.com',
+                mobile: '+91 98765 43210',
+                business_name: 'Tech Corp',
+                website: 'https://techcorp.com',
+                is_verified: true,
+                total_tickets: 15,
+                open_tickets: 3,
+                resolved_tickets: 12,
+                created_at: '2024-01-15T10:00:00Z',
+                last_interaction_at: '2025-01-20T15:30:00Z'
+            },
+            {
+                id: 2,
+                name: 'Sarah Johnson',
+                email: 'sarah@example.com',
+                mobile: '+91 98765 43211',
+                business_name: 'Digital Solutions',
+                website: 'https://digitalsol.com',
+                is_verified: true,
+                total_tickets: 8,
+                open_tickets: 1,
+                resolved_tickets: 7,
+                created_at: '2024-02-10T12:00:00Z',
+                last_interaction_at: '2025-01-18T09:15:00Z'
+            }
+        ]
+    }),
+    '/api/kb/articles': () => ({
+        success: true,
+        articles: [
+            {
+                id: 1,
+                title: 'Getting Started with PayG API',
+                excerpt: 'Learn how to integrate PayG payment gateway into your application with our simple API.',
+                content: '<h2>Introduction</h2><p>PayG API provides RESTful endpoints for payment processing...</p>',
+                category: { id: 1, name: 'API & Integration', slug: 'api' },
+                view_count: 1250,
+                helpful_count: 98,
+                read_time: 5,
+                updated_at: '2025-01-15T10:00:00Z'
+            },
+            {
+                id: 2,
+                title: 'Understanding Pricing Plans',
+                excerpt: 'Compare our pricing tiers and choose the best plan for your business needs.',
+                content: '<h2>Pricing Overview</h2><p>We offer three main pricing tiers...</p>',
+                category: { id: 2, name: 'Billing & Plans', slug: 'billing' },
+                view_count: 2100,
+                helpful_count: 145,
+                read_time: 3,
+                updated_at: '2025-01-18T14:30:00Z'
+            },
+            {
+                id: 3,
+                title: 'Troubleshooting Common Errors',
+                excerpt: 'Solutions to the most frequent issues encountered by our users.',
+                content: '<h2>Common Errors</h2><p>Here are solutions to typical problems...</p>',
+                category: { id: 3, name: 'Troubleshooting', slug: 'troubleshooting' },
+                view_count: 890,
+                helpful_count: 67,
+                read_time: 7,
+                updated_at: '2025-01-10T09:00:00Z'
+            }
+        ]
+    }),
+    '/api/kb/search': (body) => ({
+        success: true,
+        articles: [
+            {
+                id: 1,
+                title: 'Getting Started with PayG API',
+                excerpt: 'Learn how to integrate PayG payment gateway into your application.',
+                category: { name: 'API & Integration', slug: 'api' },
+                view_count: 1250,
+                helpful_count: 98,
+                read_time: 5,
+                updated_at: '2025-01-15T10:00:00Z'
+            }
+        ]
+    }),
+    '/api/whatsapp/messages': () => ({
+        success: true,
+        messages: [
+            {
+                id: 1,
+                from: 'customer',
+                message: 'Hi, I need help with payment',
+                timestamp: new Date(Date.now() - 300000).toISOString()
+            },
+            {
+                id: 2,
+                from: 'agent',
+                message: 'Hello! I can help you with that.',
+                timestamp: new Date(Date.now() - 240000).toISOString()
+            }
+        ]
+    }),
+    '/api/notifications/mark-read': () => ({
+        success: true,
+        message: 'Notifications marked as read'
+    }),
+    '/api/departments': () => ({
+        success: true,
+        departments: [
+            { id: 1, name: 'Sales Department', code: 'SALES', total_employees: 4, active_tickets: 12, is_active: 1 },
+            { id: 2, name: 'Customer Service', code: 'SERVICE', total_employees: 4, active_tickets: 18, is_active: 1 },
+            { id: 3, name: 'Technical Support', code: 'TECH', total_employees: 4, active_tickets: 15, is_active: 1 },
+            { id: 4, name: 'Accounts & Billing', code: 'ACCOUNTS', total_employees: 4, active_tickets: 8, is_active: 1 }
+        ]
+    }),
+    '/api/tickets/my-tickets': (body, userType) => {
+        if (userType === 'employee') {
+            return {
+                success: true,
+                tickets: [
+                    {
+                        id: 1, ticket_number: 'TKT-2025-0001', client_name: 'John Doe', 
+                        subject: 'Product pricing inquiry', status: 'open', priority: 'high',
+                        assigned_to: 'Sarah Williams', department: 'Sales',
+                        sla_response_due: new Date(Date.now() + 1800000).toISOString(),
+                        sla_resolution_due: new Date(Date.now() + 7200000).toISOString(),
+                        created_at: new Date(Date.now() - 3600000).toISOString()
+                    },
+                    {
+                        id: 2, ticket_number: 'TKT-2025-0002', client_name: 'Jane Smith',
+                        subject: 'Technical integration issue', status: 'in_progress', priority: 'critical',
+                        assigned_to: 'Mike Johnson', department: 'Technical Support',
+                        sla_response_due: new Date(Date.now() - 600000).toISOString(), // Overdue
+                        sla_resolution_due: new Date(Date.now() + 3600000).toISOString(),
+                        escalation_level: 1, escalated_to: 'Tech Supervisor',
+                        created_at: new Date(Date.now() - 5400000).toISOString()
+                    }
+                ]
+            };
+        } else if (userType === 'client') {
+            return {
+                success: true,
+                tickets: [
+                    {
+                        id: 1, ticket_number: 'TKT-2025-0001', subject: 'Product pricing inquiry',
+                        status: 'open', priority: 'high', department: 'Sales',
+                        assigned_to: 'Sarah Williams',
+                        created_at: new Date(Date.now() - 3600000).toISOString(),
+                        last_updated: new Date(Date.now() - 1800000).toISOString()
+                    },
+                    {
+                        id: 5, ticket_number: 'TKT-2025-0005', subject: 'Payment gateway setup help',
+                        status: 'resolved', priority: 'medium', department: 'Technical Support',
+                        assigned_to: 'Mike Johnson',
+                        created_at: new Date(Date.now() - 86400000).toISOString(),
+                        resolved_at: new Date(Date.now() - 43200000).toISOString()
+                    }
+                ]
+            };
+        } else {
+            return { success: false, error: 'Invalid user type' };
+        }
+    },
+    '/api/tickets/department-tickets': (body) => ({
+        success: true,
+        tickets: [
+            {
+                id: 1, ticket_number: 'TKT-2025-0001', client_name: 'John Doe',
+                subject: 'Product pricing inquiry', status: 'open', priority: 'high',
+                assigned_to: 'Sarah Williams', type: 'Product Inquiry',
+                sla_response_due: new Date(Date.now() + 1800000).toISOString(),
+                sla_resolution_due: new Date(Date.now() + 7200000).toISOString(),
+                created_at: new Date(Date.now() - 3600000).toISOString()
+            },
+            {
+                id: 3, ticket_number: 'TKT-2025-0003', client_name: 'Robert Brown',
+                subject: 'Pricing plan comparison', status: 'pending', priority: 'medium',
+                assigned_to: null, type: 'Product Inquiry',
+                sla_response_due: new Date(Date.now() + 5400000).toISOString(),
+                sla_resolution_due: new Date(Date.now() + 14400000).toISOString(),
+                created_at: new Date(Date.now() - 1800000).toISOString()
+            }
+        ],
+        stats: {
+            total: 12, open: 5, in_progress: 4, pending: 3, resolved: 0,
+            sla_met: 8, sla_breached: 2, avg_response_time: 45
+        }
+    }),
+    '/api/sla-policies': () => ({
+        success: true,
+        policies: [
+            {
+                id: 1, name: 'Sales - Product Inquiry - Critical', department: 'Sales Department',
+                ticket_type: 'Product Inquiry', priority: 'critical',
+                response_time_minutes: 15, resolution_time_minutes: 60,
+                enable_escalation: 1
+            },
+            {
+                id: 2, name: 'Sales - Product Inquiry - High', department: 'Sales Department',
+                ticket_type: 'Product Inquiry', priority: 'high',
+                response_time_minutes: 30, resolution_time_minutes: 120,
+                enable_escalation: 1
+            },
+            {
+                id: 5, name: 'Tech - Technical Issue - Critical', department: 'Technical Support',
+                ticket_type: 'Technical Issue', priority: 'critical',
+                response_time_minutes: 15, resolution_time_minutes: 120,
+                enable_escalation: 1
+            }
+        ]
+    }),
+    '/api/escalation-rules': () => ({
+        success: true,
+        rules: [
+            {
+                id: 1, name: 'Sales - Level 1 Escalation', department: 'Sales Department',
+                trigger_type: 'no_response', trigger_time_minutes: 240,
+                escalation_level: 1, escalate_to_role: 'supervisor'
+            },
+            {
+                id: 2, name: 'Sales - Level 2 Escalation', department: 'Sales Department',
+                trigger_type: 'sla_breach', trigger_time_minutes: 60,
+                escalation_level: 2, escalate_to_role: 'manager'
+            },
+            {
+                id: 5, name: 'Tech - Critical Issue Escalation', department: 'Technical Support',
+                trigger_type: 'sla_breach', trigger_time_minutes: 60,
+                escalation_level: 3, escalate_to_role: 'department_head'
+            }
+        ]
+    }),
+    '/api/ticket-types': () => ({
+        success: true,
+        ticket_types: [
+            { id: 1, name: 'Product Inquiry', code: 'PROD_INQ', department_id: 1, department_name: 'Sales Department' },
+            { id: 2, name: 'Technical Issue', code: 'TECH_ISS', department_id: 3, department_name: 'Technical Support' },
+            { id: 3, name: 'Refund Request', code: 'REFUND', department_id: 4, department_name: 'Accounts & Billing' },
+            { id: 4, name: 'Complaint', code: 'COMPLAINT', department_id: 2, department_name: 'Customer Service' },
+            { id: 5, name: 'Account Setup', code: 'ACC_SETUP', department_id: 2, department_name: 'Customer Service' }
+        ]
+    })
+};
+
+const server = http.createServer((req, res) => {
+    console.log(`${req.method} ${req.url}`);
+
+    // Handle API requests
+    if (req.url.startsWith('/api/')) {
+        if (req.method === 'POST') {
+            let body = '';
+            req.on('data', chunk => {
+                body += chunk.toString();
+            });
+            req.on('end', () => {
+                try {
+                    const jsonBody = body ? JSON.parse(body) : {};
+                    
+                    // Handle dynamic routes (like /api/customers/1)
+                    let handler = mockApiResponses[req.url];
+                    if (!handler) {
+                        // Try to match with regex patterns
+                        if (req.url.match(/^\/api\/customers\/\d+$/)) {
+                            handler = (body) => ({
+                                success: true,
+                                customer: {
+                                    id: 1,
+                                    name: 'John Smith',
+                                    email: 'john@example.com',
+                                    mobile: '+91 98765 43210',
+                                    business_name: 'Tech Corp',
+                                    is_verified: true,
+                                    total_tickets: 15,
+                                    open_tickets: 3,
+                                    resolved_tickets: 12,
+                                    created_at: '2024-01-15T10:00:00Z',
+                                    last_interaction_at: '2025-01-20T15:30:00Z'
+                                },
+                                tickets: [
+                                    {
+                                        id: 1,
+                                        ticket_number: 'TKT-2025-0001',
+                                        subject: 'Payment issue',
+                                        status: 'open',
+                                        priority: 'high',
+                                        channel: 'phone',
+                                        created_at: '2025-01-15T10:00:00Z'
+                                    }
+                                ],
+                                interactions: []
+                            });
+                        } else if (req.url.match(/^\/api\/kb\/articles\/\d+$/)) {
+                            handler = () => ({
+                                success: true,
+                                article: {
+                                    id: 1,
+                                    title: 'Getting Started with PayG API',
+                                    content: '<h2>Introduction</h2><p>PayG API provides comprehensive RESTful endpoints...</p>',
+                                    category: { name: 'API & Integration', slug: 'api' },
+                                    view_count: 1251,
+                                    updated_at: '2025-01-15T10:00:00Z'
+                                }
+                            });
+                        }
+                    }
+                    
+                    res.writeHead(200, {
+                        'Content-Type': 'application/json',
+                        'Access-Control-Allow-Origin': '*'
+                    });
+                    
+                    if (handler) {
+                        res.end(JSON.stringify(handler(jsonBody)));
+                    } else {
+                        res.end(JSON.stringify({ success: false, error: 'API endpoint not found: ' + req.url }));
+                    }
+                } catch (error) {
+                    res.writeHead(500, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ success: false, error: error.message }));
+                }
+            });
+        } else if (req.method === 'GET') {
+            // Handle dynamic GET routes
+            let handler = mockApiResponses[req.url];
+            if (!handler) {
+                if (req.url.match(/^\/api\/customers\/\d+$/)) {
+                    handler = () => ({
+                        success: true,
+                        customer: {
+                            id: 1,
+                            name: 'John Smith',
+                            email: 'john@example.com',
+                            mobile: '+91 98765 43210',
+                            business_name: 'Tech Corp',
+                            is_verified: true,
+                            total_tickets: 15,
+                            open_tickets: 3,
+                            resolved_tickets: 12
+                        },
+                        tickets: [],
+                        interactions: []
+                    });
+                } else if (req.url.match(/^\/api\/kb\/articles\/\d+$/)) {
+                    handler = () => ({
+                        success: true,
+                        article: {
+                            id: 1,
+                            title: 'Getting Started with PayG API',
+                            content: '<h2>Introduction</h2><p>Complete guide to PayG API...</p>',
+                            category: { name: 'API & Integration' },
+                            view_count: 1251
+                        }
+                    });
+                } else if (req.url.match(/^\/api\/whatsapp\/messages\/\d+$/)) {
+                    handler = mockApiResponses['/api/whatsapp/messages'];
+                }
+            }
+            
+            res.writeHead(200, {
+                'Content-Type': 'application/json',
+                'Access-Control-Allow-Origin': '*'
+            });
+            
+            if (handler) {
+                res.end(JSON.stringify(handler()));
+            } else {
+                res.end(JSON.stringify({ success: false, error: 'API endpoint not found: ' + req.url }));
+            }
+        } else if (req.method === 'OPTIONS') {
+            res.writeHead(200, {
+                'Access-Control-Allow-Origin': '*',
+                'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+                'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+            });
+            res.end();
+        } else {
+            res.writeHead(405, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ success: false, error: 'Method not allowed' }));
+        }
+        return;
+    }
+
+    // Determine file path
+    let filePath = '.' + req.url;
+    if (filePath === './') {
+        filePath = './index.php';
+    }
+
+    // Get file extension
+    const extname = String(path.extname(filePath)).toLowerCase();
+    const contentType = mimeTypes[extname] || 'application/octet-stream';
+
+    // Read and serve file
+    fs.readFile(filePath, (error, content) => {
+        if (error) {
+            if (error.code == 'ENOENT') {
+                res.writeHead(404, { 'Content-Type': 'text/html' });
+                res.end(`<h1>404 Not Found</h1><p>The file ${req.url} was not found.</p>`, 'utf-8');
+            } else {
+                res.writeHead(500);
+                res.end(`Server Error: ${error.code}`, 'utf-8');
+            }
+        } else {
+            res.writeHead(200, { 'Content-Type': contentType });
+            res.end(content, 'utf-8');
+        }
+    });
+});
+
+server.listen(PORT, HOST, () => {
+    console.log(`✅ PayG SuperChat CRM Server running at http://${HOST}:${PORT}/`);
+    console.log(`📁 Serving files from: ${__dirname}`);
+    console.log(`🌐 Access at: http://localhost:${PORT}/`);
+});
